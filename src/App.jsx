@@ -1299,9 +1299,11 @@ export default function App() {
   const allowedTabKeys = tabsForRole(role).map((t) => t.key);
   const tabAllowed = allowedTabKeys.includes(tab);
   const currentTab = tabAllowed ? tab : "todo";
+  // role が決まるまでは tab を書き換えない(読み込み中に todo へ変えると、管理者の最初のタブがサマリにならないため)。
+  // 決まるまでの表示は currentTab で todo に寄せている
   useEffect(() => {
-    if (!tabAllowed) setTab("todo");
-  }, [tabAllowed]);
+    if (role && !tabAllowed) setTab("todo");
+  }, [role, tabAllowed]);
 
   if (loading) {
     return (
