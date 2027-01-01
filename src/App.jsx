@@ -9,6 +9,7 @@ import {
   FIXED_EXPENSE_ITEMS,
   TODO_CATEGORIES,
   STAFF_OPTIONS,
+  tabsForRole,
 } from "./lib/constants";
 import {
   computeProductCosts,
@@ -34,8 +35,10 @@ import TodoTab from "./components/TodoTab";
 import MasterTab from "./components/MasterTab";
 import SettingsTab from "./components/SettingsTab";
 import BizPlanTab from "./components/BizPlanTab";
-import { vaultGet, vaultSet } from "./auth/vault";
+import RegisterCard from "./components/RegisterCard";
+import { vaultGet, vaultSet, vaultRemove } from "./auth/vault";
 import { DATA_CACHE_KEY } from "./auth/appConfig";
+import { subscribeAuth } from "./auth/googleAuth";
 
 const todayStr = () => new Date().toISOString().slice(0, 10);
 const APP_ICON_CACHE_KEY = "kamo-app-icon";
@@ -56,6 +59,16 @@ function writeCachedData_(data) {
     // 鍵がかかっているなど。キャッシュ無しで動作を続ける。
   }
 }
+// 名簿から外された(サーバーが not_allowed を返した)ら、端末に残っているデータのキャッシュを消す。
+// 共通部品の googleAuth.js は触らず、ここで購読する(App が画面に出ていない間も効くようモジュールの直下で行う)
+subscribeAuth((auth) => {
+  if (auth.error !== "not_allowed") return;
+  try {
+    vaultRemove(DATA_CACHE_KEY);
+  } catch {
+    // 金庫が使えない環境。消すものもない
+  }
+});
 
 // 読み込み中画面で、画面上をランダムに歩き回るカモ(絵文字)
 // タスクマニア(家族タブの「カモの小屋」PJ)側で完了操作されたサブタスクの状態を、
@@ -117,13 +130,18 @@ function WanderingDuck() {
 // snapshotRefは常に最新のデータを保持するref(保存関数は毎回この時点の最新値を送る)。
 // 保存中に次の変更が来た場合は待ち行列を作らず「保存完了後にもう一度だけ」保存する
 // (連投すると同じスプレッドシートへの書き込みが重なりGAS側が詰まるため)。
-function useAutosave(hasLoadedRef, snapshotRef, saveFn, setSaveState, deps) {
+// enabled が false の間は保存しない(saveAll は管理者として読み込んだときだけ動かす。
+// スタッフの端末は商品原価などを持っていないため、saveAll が通るとマスタや経費が消える)。
+function useAutosave(hasLoadedRef, snapshotRef, saveFn, setSaveState, deps, enabled = true) {
   const savingRef = useRef(false);
   const pendingRef = useRef(false);
   const timerRef = useRef(null);
   const initializedRef = useRef(false);
+  const enabledRef = useRef(enabled);
+  enabledRef.current = enabled;
 
   async function runSave() {
+    if (!enabledRef.current) return;
     if (savingRef.current) {
       pendingRef.current = true;
       return;
@@ -146,6 +164,9 @@ function useAutosave(hasLoadedRef, snapshotRef, saveFn, setSaveState, deps) {
 
   useEffect(() => {
     if (!hasLoadedRef.current) return;
+    // 無効の間は initializedRef を立てる前に抜ける(有効になった直後の1回目を、従来どおり
+    // 「読み込んだデータを送り返すだけの保存」としてスキップさせるため)
+    if (!enabled) return;
     // 読み込み完了の瞬間(未ロード→ロード済みへの遷移)は、読み込んだデータを
     // そのまま送り返すだけの無駄な保存になるためスキップする。
     if (!initializedRef.current) {
@@ -175,6 +196,9 @@ export default function App() {
   const [loadError, setLoadError] = useState("");
   const [saveState, setSaveState] = useState("idle"); // idle|saving|saved|error
   const hasLoadedRef = useRef(false);
+  // サーバーが返した自分の権限("admin"|"staff")。読み込むまでは null(=管理者の機能は出さない・saveAllしない)
+  const [role, setRole] = useState(null);
+  const isAdmin = role === "admin";
 
   // ========== 材料・包材マスタ ==========
   const [materials, setMaterials] = useState([]);
@@ -309,6 +333,7 @@ export default function App() {
 
   // getAll()のレスポンス(またはキャッシュ)を各stateへ反映する共通処理
   const applyLoadedData = (data) => {
+    setRole(data.me?.role || null);
     setMaterials(data.materials || []);
     setCalendarEvents(data.calendarEvents || []);
     setBizPlanItems(data.bizPlanItems || []);
@@ -353,7 +378,9 @@ export default function App() {
       // (=フル画面ローディングは消えるが、実際の編集操作は最新取得後まで無効化する。
       //   全シート一括保存(saveAll)のため、古いデータを基に保存すると他端末の変更を
       //   意図せず消してしまうおそれがある)
-      const cached = readCachedData_();
+      // 権限(me)の入っていない古いキャッシュは使わない(権限がわからないまま表示しないため)
+      const stored = readCachedData_();
+      const cached = stored && stored.me?.role ? stored : null;
       if (cached) {
         applyLoadedData(cached);
         hasLoadedRef.current = true;
@@ -416,6 +443,8 @@ export default function App() {
       mgmtBudgets,
       finBudgets,
       settings: { squareSyncFromSquare, onlineShopUrl },
+      // サーバーは "admin" 以外の saveAll を拒否する(スタッフとして開いたまま管理者に変わった端末・古い画面の対策)
+      loadedRole: role,
     };
   });
   useAutosave(hasLoadedRef, mainSaveDataRef, gasApi.saveAll, setSaveState, [
@@ -437,7 +466,7 @@ export default function App() {
     finBudgets,
     squareSyncFromSquare,
     onlineShopUrl,
-  ]);
+  ], isAdmin);
 
   const todosSaveDataRef = useRef(null);
   useEffect(() => {
@@ -1191,17 +1220,24 @@ export default function App() {
   };
   // Squareを使わずレジ代わりに直接記録する売上追加(1回の会計ぶん=複数商品をまとめて送る)。
   // Squareへの入れ忘れ・入力ミスの後追いにも使える
+  // 登録に失敗したら例外を投げる(RegisterCard がカートを残してエラーを表示する)
   const [manualSaleAdding, setManualSaleAdding] = useState(false);
   const addManualSales = async (date, items) => {
     setManualSaleAdding(true);
     try {
       const res = await gasApi.addManualSales(date, items);
       if (res.squareSyncLog) setSquareSyncLog(res.squareSyncLog);
-      const fresh = await gasApi.getAll();
-      setSales(fresh.sales || []);
-    } catch (e) {
-      // eslint-disable-next-line no-console
-      console.error(e);
+      // 売上を持っているのは管理者だけ(スタッフには売上を送らない)
+      if (isAdmin) {
+        try {
+          const fresh = await gasApi.getAll();
+          setSales(fresh.sales || []);
+        } catch (e) {
+          // 登録自体は成功しているので、再読み込みの失敗はエラー扱いにしない
+          // eslint-disable-next-line no-console
+          console.error(e);
+        }
+      }
     } finally {
       setManualSaleAdding(false);
     }
@@ -1259,6 +1295,14 @@ export default function App() {
 
   const appIconSrc = appIcon || `${import.meta.env.BASE_URL}icon-192.png`;
 
+  // スタッフ(と権限がわからない間)は todo とレジ入力だけ。許可していないタブが選ばれていたら todo に戻す
+  const allowedTabKeys = tabsForRole(role).map((t) => t.key);
+  const tabAllowed = allowedTabKeys.includes(tab);
+  const currentTab = tabAllowed ? tab : "todo";
+  useEffect(() => {
+    if (!tabAllowed) setTab("todo");
+  }, [tabAllowed]);
+
   if (loading) {
     return (
       <div className="min-h-screen bg-gradient-to-b from-amber-50 via-stone-50 to-stone-50 flex flex-col items-center justify-center gap-4 text-stone-500 text-sm overflow-hidden">
@@ -1287,11 +1331,12 @@ export default function App() {
         }`}
       >
       <Sidebar
-        tab={tab}
+        tab={currentTab}
         setTab={setTab}
         open={sidebarOpen}
         onClose={() => setSidebarOpen(false)}
         onlineShopUrl={onlineShopUrl}
+        role={role}
       />
 
       <div className="min-w-0 flex-1 max-w-5xl mx-auto px-4 py-6 md:px-0 md:py-0 space-y-6">
@@ -1310,14 +1355,25 @@ export default function App() {
               <div>
                 <p className="text-[11px] tracking-[0.2em] text-amber-700 font-semibold uppercase">カモの小屋 収益分析</p>
                 <h1 className="font-display text-2xl font-bold mt-1 text-stone-900">カモの小屋！</h1>
-                <p className="text-sm text-stone-500 mt-1">商品マスタで計算した原価が、売上の日次・月次集計にそのまま連動します。</p>
+                {isAdmin && (
+                  <p className="text-sm text-stone-500 mt-1">商品マスタで計算した原価が、売上の日次・月次集計にそのまま連動します。</p>
+                )}
               </div>
             </div>
             <SaveIndicator state={saveState} loadError={loadError} />
           </div>
         </header>
 
-        {tab === "input" && (
+        {currentTab === "input" && !isAdmin && (
+          <RegisterCard
+            products={products}
+            productCategories={productCategories}
+            manualSaleAdding={manualSaleAdding}
+            addManualSales={addManualSales}
+          />
+        )}
+
+        {currentTab === "input" && isAdmin && (
           <InputTab
             subTab={inputSubTab}
             setSubTab={setInputSubTab}
@@ -1364,7 +1420,7 @@ export default function App() {
           />
         )}
 
-        {tab === "calendar" && (
+        {currentTab === "calendar" && (
           <CalendarTab
             calendarEvents={calendarEvents}
             addCalendarEvent={addCalendarEvent}
@@ -1386,7 +1442,7 @@ export default function App() {
           />
         )}
 
-        {tab === "management" && (
+        {currentTab === "management" && (
           <SummaryTab
             images={summaryImages}
             summaryPeriod={summaryPeriod}
@@ -1419,7 +1475,7 @@ export default function App() {
           />
         )}
 
-        {tab === "todo" && (
+        {currentTab === "todo" && (
           <TodoTab
             todoForm={todoForm}
             setTodoForm={setTodoForm}
@@ -1447,7 +1503,7 @@ export default function App() {
           />
         )}
 
-        {tab === "bizplan" && (
+        {currentTab === "bizplan" && (
           <BizPlanTab
             items={bizPlanItems}
             files={bizPlanFiles}
@@ -1460,7 +1516,7 @@ export default function App() {
           />
         )}
 
-        {tab === "settings" && (
+        {currentTab === "settings" && (
           <SettingsTab
             todoVisual={todoVisual}
             saveTodoVisual={saveTodoVisual}
@@ -1479,7 +1535,7 @@ export default function App() {
           />
         )}
 
-        {tab === "master" && (
+        {currentTab === "master" && (
           <MasterTab
             subTab={masterSubTab}
             setSubTab={setMasterSubTab}

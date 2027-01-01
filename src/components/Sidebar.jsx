@@ -1,9 +1,11 @@
 import { X, ExternalLink } from "lucide-react";
-import { TABS } from "../lib/constants";
+import { tabsForRole } from "../lib/constants";
 
 // PCでは常時表示の固定サイドバー、スマホでは左からスライドインするドロワーメニュー。
 // openの真偽はスマホ表示時のみ意味を持つ(md以上はCSSで常に表示・位置固定)。
-export default function Sidebar({ tab, setTab, open, onClose, onlineShopUrl }) {
+// role: "admin" は全タブ、それ以外(スタッフ)は todo とレジ入力だけ
+export default function Sidebar({ tab, setTab, open, onClose, onlineShopUrl, role }) {
+  const tabs = tabsForRole(role);
   return (
     <>
       {open && <div className="md:hidden fixed inset-0 bg-black/30 z-40" onClick={onClose} />}
@@ -20,9 +22,9 @@ export default function Sidebar({ tab, setTab, open, onClose, onlineShopUrl }) {
           </button>
         </div>
         <div className="flex flex-col gap-1 p-3">
-          {TABS.map((t, i) => (
+          {tabs.map((t, i) => (
             <div key={t.key}>
-              {i > 0 && t.group !== TABS[i - 1].group && <div className="my-2 border-t border-stone-200/70" />}
+              {i > 0 && t.group !== tabs[i - 1].group && <div className="my-2 border-t border-stone-200/70" />}
               <button
                 onClick={() => {
                   setTab(t.key);

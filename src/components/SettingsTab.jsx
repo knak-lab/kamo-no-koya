@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Upload, Trash2, Loader2, Plus } from "lucide-react";
 import { resizeToDataUrl } from "../lib/image";
+import MembersCard from "./MembersCard";
 
 // 画像1件の選択・プレビュー・保存・削除を扱う共通カード。
 // allowJpeg=falseの場合はPNGのみ受け付ける(アプリアイコン用)。
@@ -265,6 +266,8 @@ export default function SettingsTab({
       </p>
 
       <div className="space-y-4">
+        <MembersCard />
+
         <ImageSettingCard
           title="todoタブのビジュアル画像"
           description="todoタブの「タスク追加」ボタンの下に表示する画像です。PNGまたはJPEGファイルを選んで保存すると、全員の画面に反映されます。長辺800px程度に自動で縮小されます。"

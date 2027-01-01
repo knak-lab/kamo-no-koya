@@ -103,4 +103,12 @@ export const gasApi = {
 
   // サマリ画像を1件削除
   removeSummaryImage: (imageId) => post({ action: "removeSummaryImage", imageId }),
+
+  // メンバー管理(管理者だけ。gas/Members.gs)。どれも { members: [{ email, name, role, owner }] } を返す
+  listMembers: () => post({ action: "listMembers" }),
+
+  // 追加と変更を兼ねる(同じメールがあれば上書き)。role: "admin" | "staff"
+  saveMember: ({ email, name, role }) => post({ action: "saveMember", email, name, role }),
+
+  removeMember: (email) => post({ action: "removeMember", email }),
 };

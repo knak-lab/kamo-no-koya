@@ -35,6 +35,14 @@ export const TABS = [
   { key: "settings", label: "設定", group: 3 },
 ];
 
+// スタッフ(設定タブで「スタッフ」として登録した人)に見せるタブ。todo とレジ入力だけ。
+// サーバー側でも売上・原価などはスタッフに送らない(gas/Members.gs の getStaffData_)
+export const STAFF_TABS = [
+  { key: "todo", label: "todo", group: 1 },
+  { key: "input", label: "レジ入力", group: 1 },
+];
+export const tabsForRole = (role) => (role === "admin" ? TABS : STAFF_TABS);
+
 export const METRIC_LABEL = { sales: "売上", profit: "営業利益" };
 export const METRIC_DAILY_FIELD = { sales: "売上_日次", profit: "営業利益_管理_日次" };
 

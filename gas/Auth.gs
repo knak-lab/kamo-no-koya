@@ -29,11 +29,14 @@ function authFail_(code, detail) {
   return null
 }
 
+// ALLOWED_EMAILS（オーナー）に加え、Members.gs があるアプリでは MEMBERS_JSON の人も通す。
+// Members.gs がないアプリでもそのまま動く形にしている（全アプリ共通の部品のため）
 function allowedEmails_() {
-  return String(PropertiesService.getScriptProperties().getProperty('ALLOWED_EMAILS') || '')
+  const owners = String(PropertiesService.getScriptProperties().getProperty('ALLOWED_EMAILS') || '')
     .split(/[,、\s]+/)
     .map(function (s) { return s.trim().toLowerCase() })
     .filter(Boolean)
+  return typeof memberEmails_ === 'function' ? owners.concat(memberEmails_()) : owners
 }
 
 // 正しいIDトークンなら メールアドレス、だめなら null を返す
